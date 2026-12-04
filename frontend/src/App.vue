@@ -5,6 +5,7 @@
       <nav class="nav-list">
         <RouterLink to="/" class="nav-item">运营概览</RouterLink>
         <RouterLink to="/risk" class="nav-item">风险仪表板</RouterLink>
+        <RouterLink to="/scenario" class="nav-item scenario-nav">废止回执·派车调度</RouterLink>
         <RouterLink v-for="item in navItems" :key="item.path" :to="item.path" class="nav-item">
           {{ item.label }}
         </RouterLink>

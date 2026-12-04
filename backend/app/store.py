@@ -6,8 +6,19 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from typing import Any
 
 from app.seed import SEED_ROWS
+
+
+class _Transaction:
+    """一次写事务内暂存的多个模块记录；提交时一次性 upsert 全部模块。"""
+
+    __slots__ = ("db", "staged")
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+        self.staged: dict[str, list[dict[str, Any]]] = {}
 
 
 class Store:
@@ -31,17 +42,36 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def edit(self, module: str):
+        """开启（或加入外层）写事务。
+
+        业务动作可能同时改多个模块（废止申请回执 + 应急方案状态 + 巡查发布），
+        因此嵌套调用加入同一事务、同一提交点，避免跨连接写锁和半成功状态。
+        """
+        tx = self.active.get()
+        if tx is not None:
+            if module not in tx.staged:
+                tx.staged[module] = self.read(tx.db, module)
+            yield tx.staged[module]
+            return
+
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            tx = _Transaction(db)
+            tx.staged[module] = self.read(db, module)
+            token = self.active.set(tx)
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield tx.staged[module]
+            except Exception:
+                db.rollback()
+                raise
+            else:
+                for name, records in tx.staged.items():
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES (?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (name, json.dumps(records, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -52,14 +82,24 @@ class Store:
         ).fetchone()
         return json.loads(row[0]) if row else []
 
+    def replace_module(self, module: str, rows: list[dict[str, Any]]) -> None:
+        """整体替换某模块记录；在事务内调用时随外层事务一起提交。"""
+        tx = self.active.get()
+        if tx is not None:
+            tx.staged[module] = rows
+            return
+        with self.edit(module) as staged:
+            staged[:] = rows
+
     def module_names(self):
         return sorted(SEED_ROWS)
 
-    def rows(self, module):
-        active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+    def rows(self, module: str):
+        tx = self.active.get()
+        if tx is not None:
+            if module not in tx.staged:
+                tx.staged[module] = self.read(tx.db, module)
+            return tx.staged[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

@@ -38,12 +38,24 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  context: Record<string, string | undefined> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...context }),
   })
-  return await response.json()
+  const text = await response.text()
+  let data: (ActionResult & { detail?: string }) | null = null
+  try {
+    data = text ? (JSON.parse(text) as ActionResult & { detail?: string }) : null
+  } catch {
+    data = null
+  }
+  if (!response.ok) {
+    const detail = data?.detail || data?.message || `接口返回 ${response.status}，操作结果未确认`
+    throw new Error(detail)
+  }
+  return (data ?? { ok: false, message: '接口未返回回执' }) as ActionResult
 }
 
 export async function downloadEntries(

@@ -19,6 +19,7 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    receipt: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):
@@ -29,3 +30,42 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 废止申请幂等键（如 OFF-281）：同一申请编号重试只恢复原回执
+    request_no: str | None = None
+    # 发布/发车时明确选择的方案编号（替代方案接续）
+    plan_code: str | None = None
+    operator: str | None = None
+    # 场景故障注入：drop=提交落库后断开回包；hold=挂起回包便于客户端中止
+    fault: str | None = None
+
+
+class AbolishRequestPayload(BaseModel):
+    plan_code: str | None = None
+    plan_id: int | None = None
+    request_no: str | None = None
+    operator: str | None = None
+    source: str | None = None
+    fault: str | None = None
+
+
+class PatrolPublicationPayload(BaseModel):
+    发布编号: str | None = None
+    路线名称: str
+    隐患点编号: str | None = None
+    班组: str
+    负责人: str | None = None
+    发车时段: str
+    方案编号: str
+    备注说明: str | None = None
+
+
+class ResumePublicationPayload(BaseModel):
+    alternative_plan_code: str
+
+
+class DispatchPayload(BaseModel):
+    发车时段: str
+    班组: str
+    方案编号: str
+    发布编号: str | None = None
+    操作员: str | None = None

@@ -20,6 +20,11 @@ from app.services.drone_survey import DroneSurveyService
 from app.services.satellite_insar import SatelliteInsarService
 from app.services.public_education import PublicEducationService
 from app.services.duty_schedule import DutyScheduleService
+from app.services.abolition import AbolitionRequestModuleService
+from app.services.patrol_dispatch import (
+    DispatchRecordModuleService,
+    PatrolPublicationModuleService,
+)
 
 SERVICES: dict[str, BaseModuleService] = {
     "hazard_point": HazardPointService(),
@@ -40,6 +45,10 @@ SERVICES: dict[str, BaseModuleService] = {
     "satellite_insar": SatelliteInsarService(),
     "public_education": PublicEducationService(),
     "duty_schedule": DutyScheduleService(),
+    # 剧本台账同时接入通用资源路由；专用动作在 scenario 路由中分派
+    "abolition_request": AbolitionRequestModuleService(),
+    "patrol_publication": PatrolPublicationModuleService(),
+    "dispatch_record": DispatchRecordModuleService(),
 }
 
 

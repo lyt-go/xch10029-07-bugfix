@@ -6,6 +6,14 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <RouterLink
+          v-if="meta.key === 'emergency_plan' || meta.key === 'patrol_route'"
+          to="/scenario"
+          class="btn"
+          data-testid="goto-scenario"
+        >
+          废止回执·派车调度台
+        </RouterLink>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -14,6 +22,28 @@
         </button>
       </div>
     </header>
+
+    <div
+      v-if="actionReceipt"
+      class="receipt-banner"
+      data-testid="action-receipt"
+      :data-receipt-no="actionReceipt.回执编号"
+      :data-request-no="actionReceipt.申请编号"
+      :data-plan-code="actionReceipt.方案编号"
+      :data-effective-time="actionReceipt.废止生效时间"
+    >
+      <div class="receipt-banner-head">
+        <strong>废止回执 {{ actionReceipt.回执编号 }}（申请 {{ actionReceipt.申请编号 }}）</strong>
+        <span class="receipt-tag">{{ actionReceipt.回执结果 }}</span>
+        <button class="link receipt-close" type="button" @click="actionReceipt = null">关闭</button>
+      </div>
+      <div class="receipt-banner-body">
+        <span>受理的方案：<strong>{{ actionReceipt.方案编号 }}</strong> {{ actionReceipt.方案名称 }}</span>
+        <span>受理时间：{{ actionReceipt.受理时间 }}</span>
+        <span>废止生效时间：<strong class="mono">{{ actionReceipt.废止生效时间 }}</strong></span>
+        <span v-if="actionReceipt.重试回放" class="receipt-replay">同一申请编号幂等回放，原结果与生效时间不变</span>
+      </div>
+    </div>
 
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
@@ -27,6 +57,33 @@
         {{ item.status }}：{{ item.count }}
       </span>
     </p>
+
+    <div
+      v-if="meta.key === 'emergency_plan' && abolitionHints.length"
+      class="receipt-hints"
+      data-testid="emergency-receipts"
+    >
+      <article
+        v-for="row in abolitionHints"
+        :key="String(row.id)"
+        class="receipt-hint-card"
+        :data-testid="`workbench-receipt-${row['废止申请编号']}`"
+        :data-request-no="row['废止申请编号']"
+        :data-receipt-no="row['废止回执编号']"
+        :data-plan-code="row['方案编号']"
+        :data-effective-time="row['废止生效时间']"
+      >
+        <div class="receipt-hint-head">
+          <strong>废止回执 {{ row['废止回执编号'] }}（申请 {{ row['废止申请编号'] }}）</strong>
+          <span class="receipt-tag">废止成功</span>
+        </div>
+        <div class="receipt-hint-body">
+          <span>受理的方案：<strong>{{ row['方案编号'] }}</strong> {{ row['方案名称'] }}</span>
+          <span>废止生效时间：<strong class="mono">{{ row['废止生效时间'] }}</strong></span>
+          <RouterLink to="/scenario" class="link receipt-hint-link">到回执调度台恢复/核对 →</RouterLink>
+        </div>
+      </article>
+    </div>
 
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
@@ -103,13 +160,14 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { AbolitionReceipt, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const actionReceipt = ref<AbolitionReceipt | null>(null)
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -128,6 +186,14 @@ const statusSummary = computed(() =>
     status,
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
+)
+
+// 应急方案行上持久化的废止回执锚点（如 EP-490 ↔ OFF-281 / RC-OFF-281），
+// 工作台首屏即可显示“这次废止成功及受理的方案”，不依赖丢失的那一次回包。
+const abolitionHints = computed(() =>
+  meta.key === 'emergency_plan'
+    ? rows.value.filter((row) => Boolean(row['废止申请编号']))
+    : [],
 )
 
 function resetFilters() {
@@ -167,9 +233,21 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  actionReceipt.value = null
+  // 把业务锚点上下文带给动作接口：
+  // - 废止方案携带行上挂的原始申请编号（EP-490 → OFF-281），重试恢复同一笔回执；
+  // - 发布方案携带路线当前采用方案编号，供后端核对应急方案废止回执。
+  const context: Record<string, string | undefined> = {}
+  if (meta.key === 'emergency_plan' && action === '废止方案') {
+    context.request_no = row['废止申请编号'] ? String(row['废止申请编号']) : undefined
+  }
+  if (meta.key === 'patrol_route' && action === '发布方案') {
+    context.plan_code = row['采用方案编号'] ? String(row['采用方案编号']) : undefined
+  }
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
+    const result = await applyAction(meta.key, Number(row.id), action, context)
+    if (!result.ok) throw new Error(result.message || '操作未成功')
+    if (result.receipt) actionReceipt.value = result.receipt
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
@@ -192,3 +270,81 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.receipt-banner {
+  margin: 12px 0;
+  border: 1px solid #b9d8b2;
+  background: #f7fbf5;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: #23501f;
+}
+.receipt-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.receipt-tag {
+  background: #e3f3e0;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.receipt-close {
+  margin-left: auto;
+  color: #50665e;
+  font-size: 12px;
+}
+.receipt-banner-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  line-height: 1.7;
+}
+.receipt-banner-body .mono {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+.receipt-replay {
+  color: #1f4e9e;
+  background: #e4edfb;
+  border-radius: 6px;
+  padding: 0 8px;
+}
+.receipt-hints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.receipt-hint-card {
+  border: 1px solid #b9d8b2;
+  background: #f7fbf5;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: #23501f;
+}
+.receipt-hint-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.receipt-hint-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.7;
+}
+.receipt-hint-body .mono {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+.receipt-hint-link {
+  margin-top: 2px;
+}
+</style>

@@ -291,5 +291,15 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    # 业务动作可能携带幂等申请编号、替代方案选择等上下文；状态流转仍只在服务层完成。
+    outcome = service.run_action(
+        entry_id,
+        payload.action.strip(),
+        context=payload.model_dump(exclude_none=True),
+    )
+    entry, message = outcome[0], outcome[1]
+    extras = outcome[2] if len(outcome) > 2 and isinstance(outcome[2], dict) else None
+    receipt = extras.get("receipt") if extras else None
+    # 注意：ok 必须由 entry 是否存在推导；此前写成 `ok is not None` 引用了未定义的
+    # 名字 ok，导致事务提交后构造响应时抛 NameError，前端表现为“点废止报错、刷新已废止”。
+    return ActionResult(ok=entry is not None, message=message, entry=entry, receipt=receipt)

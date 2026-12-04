@@ -3,6 +3,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.scenario_data import (
+    EP490_PLAN,
+    EP491_PLAN,
+    HAZARD_LONG,
+    PATROL_ROUTE_LONG,
+    SCENARIO_ABOLITION_REQUESTS,
+    SCENARIO_DISPATCH_RECORDS,
+    SCENARIO_PATROL_PUBLICATIONS,
+)
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
     "hazard_point": [
         {
@@ -528,3 +538,20 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
         },
     ],
 }
+
+# ── 业务编号补齐：应急方案增加方案编号，巡查路线增加当时采用的方案编号 ──
+_PLAN_CODES = {1: "EP-001", 2: "EP-002", 3: "EP-003", 4: "EP-004"}
+for _row in SEED_ROWS["emergency_plan"]:
+    _row.setdefault("方案编号", _PLAN_CODES.get(_row["id"], f"EP-{_row['id']:03d}"))
+
+_PATROL_PLAN_CODES = {1: "EP-002", 2: "EP-001", 3: "EP-003", 4: "EP-004"}
+for _row in SEED_ROWS["patrol_route"]:
+    _row.setdefault("采用方案编号", _PATROL_PLAN_CODES.get(_row["id"], ""))
+
+# ── EP-490 / OFF-281 / PAT-613 废止回执与发车时段剧本 ──
+SEED_ROWS["hazard_point"].append(HAZARD_LONG)
+SEED_ROWS["emergency_plan"].extend([EP490_PLAN, EP491_PLAN])
+SEED_ROWS["patrol_route"].append(PATROL_ROUTE_LONG)
+SEED_ROWS["abolition_request"] = SCENARIO_ABOLITION_REQUESTS
+SEED_ROWS["patrol_publication"] = SCENARIO_PATROL_PUBLICATIONS
+SEED_ROWS["dispatch_record"] = SCENARIO_DISPATCH_RECORDS

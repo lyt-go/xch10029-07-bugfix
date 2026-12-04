@@ -31,6 +31,32 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
+  receipt?: AbolitionReceipt | null
+}
+
+export type AbolitionReceipt = {
+  申请编号: string
+  回执编号: string
+  方案编号: string
+  方案名称: string
+  关联隐患点?: string
+  受理方案?: {
+    方案编号?: string
+    方案名称?: string
+    关联隐患点?: string
+    适用灾种?: string
+    响应级别?: string
+    指挥长?: string
+  }
+  申请状态: string
+  回执结果: string
+  受理时间: string
+  废止生效时间: string
+  回包送达?: string
+  幂等键?: string
+  请求序号?: number | null
+  重试回放?: boolean
 }
 
 export type OverviewResult = {

@@ -75,3 +75,49 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 废止回执与巡查派车剧本（EP-490 / OFF-281 / PAT-613）
+
+工作台「应急方案 → 废止方案」曾出现“点击报错、刷新后方案却已废止”：动作服务在事务
+提交后返回时，路由里写成了 `ActionResult(ok is not None, ...)`，引用了未定义的
+`ok`，构造响应时抛 `NameError` → 客户端收到 500，而废止状态已经落库。
+现已改为 `ActionResult(ok=entry is not None, ...)`，并让废止动作走
+`app/services/abolition.py` 的申请/回执台账：
+
+- 每笔废止申请（`OFF-####`）是独立幂等聚合，拥有独立回执（`RC-OFF-####`）；
+  申请编号即幂等键，同一 `OFF-281` 重试只回放它自己的原回执与原生效时间
+  `2026-12-04 09:12:05`，不会把第二笔申请 `OFF-282` 的回执当成它的成功回执。
+- 巡查路线的「发布方案」动作（`PatrolRouteService`）在流转前核对废止回执：
+  采用已废止方案（EP-490 / `RC-OFF-281`）一律拦截并提示仍有效的替代方案 EP-491。
+- 废止前已发布的巡查单 PAT-601 保留“当时采用 EP-490 + 办理时间 06:50”的快照。
+- PAT-613 取得受理但未出发，废止生效后不能继续用 EP-490；可在调度台明确选择
+  EP-491 接续；另一个班组（龙池巡查三班·何安班组，PAT-614）用 EP-491 登记
+  当天唯一剩余时段 `2026-12-04 15:00-16:00` 的派车结果 `DSP-20261204-1500`；
+  同一时段第二次派车登记被唯一性规则拒绝。
+
+专用接口（固定路径，先于 `/{module}` 注册）：
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /api/abolition-requests` | 两笔废止申请与各自回执 |
+| `GET /api/abolition-requests/{OFF-281}` | 凭申请编号恢复同一笔废止回执 |
+| `POST /api/abolition-requests` | 提交/幂等重试废止申请；`fault:"drop"` 在落库后断开回包，`fault:"hold"` 挂起回包 |
+| `GET /api/patrol-publications` / `/{PAT-613}` | 巡查发布单与原依据快照 |
+| `POST /api/patrol-publications/{PAT-613}/resume` | 明确选择替代方案接续（`alternative_plan_code=EP-491`） |
+| `GET/POST /api/dispatch-records` | 派车结果台账；方案有效性 + 发车时段唯一 |
+| `GET /api/scenario/state`、`/api/scenario/answers` | 剧本总览与三问结论 |
+| `POST /api/scenario/reset`、`/api/scenario/play` | 重置剧本 / 按指定顺序一键执行处置链 |
+
+前端新增导航页「废止回执·派车调度」（`/scenario`，`frontend/src/views/ScenarioView.vue`），
+关键自动化锚点：`recover-OFF-281`、`retry-normal-OFF-281`、`fault-recover-OFF-281`、
+`receipt-card-OFF-281`、`alternative-plan-PAT-613`、`resume-PAT-613`、
+`dispatch-confirm`、`dispatch-PAT-613-attempt`、`scenario-answers`、`play-script`、`scenario-reset`。
+
+端到端核验（仅标准库，需先启动后端）：
+
+```bash
+python3 scripts/verify_scenario_e2e.py
+```
+
+该脚本覆盖 64 项断言，含通用动作 200 回传、回执隔离、故障断连后恢复、
+发布回执核对、时段唯一派车、替代方案接续、废止前快照与三问结论。
